@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voice Clinic Booking</title>
+<style>
+  body{font-family:system-ui,sans-serif;max-width:520px;margin:0 auto;padding:20px;background:#f4f8f7;color:#12332e}
+  h1{font-size:1.5rem;margin:0 0 4px}
+  p.sub{margin:0 0 16px;color:#4b6b66}
+  select,button{font-size:1rem;padding:12px;border-radius:10px;border:1px solid #9bbab4;width:100%;margin-bottom:10px}
+  button{background:#0f766e;color:#fff;border:0;font-weight:600;cursor:pointer}
+  button.alt{background:#fff;color:#0f766e;border:1px solid #0f766e}
+  #mic{height:84px;font-size:1.2rem}
+  #mic.on{background:#b91c1c}
+  .box{background:#fff;border-radius:12px;padding:14px;margin:12px 0;min-height:24px}
+  li{margin:6px 0}
+</style>
+</head>
+<body>
+<h1>Book a doctor by voice</h1>
+<p class="sub">Tap the mic and say: "Book Dr Sharma tomorrow at 5 pm"</p>
+
+<select id="lang">
+  <option value="en-IN">English</option>
+  <option value="hi-IN">हिन्दी</option>
+</select>
+<button id="mic">Tap and speak</button>
+
+<div class="box" id="heard">I will show what I heard here.</div>
+<div class="box" id="plan" hidden></div>
+<button id="confirm" hidden>Confirm booking</button>
+<button id="cancel" class="alt" hidden>Try again</button>
+
+<h3>My appointments</h3>
+<ul id="list"></ul>
+
+<script>
+const DOCTORS = {
+  sharma:["sharma","शर्मा"], patel:["patel","पटेल"], khan:["khan","खान"], verma:["verma","वर्मा"]
+};
+const $ = id => document.getElementById(id);
+let pending = null;
+let bookings = [];
+try { bookings = JSON.parse(localStorage.getItem("bookings")||"[]"); } catch(e){}
+
+function parse(t){
+   t = t.toLowerCase().replace(/\./g,"");
+  let doctor = null;
+  for (const [name, keys] of Object.entries(DOCTORS))
+    if (keys.some(k => t.includes(k))) doctor = "Dr " + name[0].toUpperCase()+name.slice(1);
+
+  const d = new Date();
+  let day = null;
+  if (/tomorrow|कल/.test(t)) { d.setDate(d.getDate()+1); day = d; }
+  else if (/today|आज/.test(t)) { day = d; }
+
+  let time = null;
+  const m = t.match(/(\d{1,2})(?::(\d{2}))?\s*(am|pm|बजे)?/);
+  if (m) {
+    let h = parseInt(m[1]), min = m[2]||"00";
+    const pm = /pm|शाम|दोपहर|रात/.test(t);
+    const am = /am|सुबह/.test(t);
+    if (pm && h<12) h+=12;
+    if (am && h===12) h=0;
+    time = String(h).padStart(2,"0")+":"+min;
+  }
+  return {doctor, day, time};
+}
+
+function fmt(day){ return day.toLocaleDateString("en-IN",{weekday:"short",day:"numeric",month:"short"}); }
+
+function render(){
+  $("list").innerHTML = bookings.length
+    ? bookings.map(b=>`<li>${b.doctor} · ${b.date} · ${b.time}</li>`).join("")
+    : "<li>No appointments yet.</li>";
+}
+
+function reset(){
+  pending=null;
+  ["plan","confirm","cancel"].forEach(i=>$(i).hidden=true);
+}
+
+function handle(text){
+  $("heard").textContent = "Heard: " + text;
+  const r = parse(text);
+  const missing = [];
+  if(!r.doctor) missing.push("doctor name (Sharma, Patel, Khan, Verma)");
+  if(!r.day) missing.push("day (today or tomorrow)");
+  if(!r.time) missing.push("time");
+  if(missing.length){
+    $("plan").hidden=false;
+    $("plan").textContent = "Missing: " + missing.join(", ") + ". Tap the mic and try again.";
+    $("confirm").hidden=true; $("cancel").hidden=true;
+    speak("Please say the " + missing[0]);
+    return;
+  }
+  pending = {doctor:r.doctor, date:fmt(r.day), time:r.time};
+  $("plan").hidden=false;
+  $("plan").textContent = `Book ${pending.doctor} on ${pending.date} at ${pending.time}?`;
+  $("confirm").hidden=false; $("cancel").hidden=false;
+  speak(`Book ${pending.doctor} on ${pending.date} at ${pending.time}. Say yes or tap confirm.`);
+}
+
+function speak(msg){
+  try{ const u=new SpeechSynthesisUtterance(msg); u.lang="en-IN"; speechSynthesis.cancel(); speechSynthesis.speak(u);}catch(e){}
+}
+
+$("confirm").onclick = () => {
+  if(!pending) return;
+  bookings.push(pending);
+  try { localStorage.setItem("bookings", JSON.stringify(bookings)); } catch(e){}
+  speak("Your appointment is booked.");
+  $("plan").textContent = "Booked!";
+  $("confirm").hidden=true; $("cancel").hidden=true;
+  pending=null; render();
+};
+$("cancel").onclick = reset;
+
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+if(!SR){
+  $("mic").disabled = true;
+  $("mic").textContent = "Use Chrome or Edge for voice";
+} else {
+  const rec = new SR();
+  rec.onstart = () => { $("mic").classList.add("on"); $("mic").textContent="Listening..."; };
+  rec.onend = () => { $("mic").classList.remove("on"); $("mic").textContent="Tap and speak"; };
+  rec.onerror = e => { $("heard").textContent = "Mic error: " + e.error + ". Allow microphone access."; };
+  rec.onresult = e => {
+    const text = e.results[0][0].transcript;
+    if (pending && /yes|haan|हाँ|हां|confirm/i.test(text)) { $("confirm").click(); return; }
+    handle(text);
+  };
+  $("mic").onclick = () => { rec.lang = $("lang").value; rec.start(); };
+}
+render();
+</script>
+</body>
+</html>
